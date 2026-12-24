@@ -1,0 +1,123 @@
+name: ReviewPilot CI Pipeline
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  lint-build-and-test:
+    name: Lint, Build, Unit, Integration & Coverage
+    runs-on: ubuntu-latest
+
+    services:
+      mongodb:
+        image: mongo:7
+        ports:
+          - 27017:27017
+
+    env:
+      NODE_ENV: test
+      PORT: 5000
+      MONGO_URI: mongodb://127.0.0.1:27017/ReviewPilotTestDB
+      JWT_SECRET: ci-test-jwt-secret-key-for-reviewpilot-32chars
+      CLIENT_URL: http://localhost:3000
+      GOOGLE_OAUTH_CLIENT_ID: ci-mock-client-id.apps.googleusercontent.com
+      GOOGLE_OAUTH_CLIENT_SECRET: ci-mock-client-secret
+      GOOGLE_OAUTH_REDIRECT_URI: http://localhost:5000/api/businesses/google/callback
+      GOOGLE_TOKEN_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install backend dependencies
+        run: npm ci
+
+      - name: Install frontend dependencies
+        run: npm --prefix client ci
+
+      - name: Run frontend linter (oxlint)
+        run: npm run lint
+
+      - name: Build frontend (Vite)
+        run: npm run build
+
+      - name: Run Node built-in config tests
+        run: npm run test:node
+
+      - name: Run backend Jest unit & integration tests with coverage
+        run: npm run test:coverage
+
+      - name: Run frontend Vitest unit tests with coverage
+        run: npm --prefix client run test:coverage
+
+      - name: Upload backend & frontend coverage reports
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-reports
+          path: |
+            coverage/
+            client/coverage/
+
+  e2e-playwright:
+    name: Playwright End-to-End Tests
+    runs-on: ubuntu-latest
+    needs: lint-build-and-test
+
+    services:
+      mongodb:
+        image: mongo:7
+        ports:
+          - 27017:27017
+
+    env:
+      NODE_ENV: test
+      PORT: 5000
+      MONGO_URI: mongodb://127.0.0.1:27017/ReviewPilotTestDB
+      JWT_SECRET: ci-test-jwt-secret-key-for-reviewpilot-32chars
+      CLIENT_URL: http://localhost:3000
+      GOOGLE_OAUTH_CLIENT_ID: ci-mock-client-id.apps.googleusercontent.com
+      GOOGLE_OAUTH_CLIENT_SECRET: ci-mock-client-secret
+      GOOGLE_OAUTH_REDIRECT_URI: http://localhost:5000/api/businesses/google/callback
+      GOOGLE_TOKEN_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm --prefix client ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install chromium --with-deps
+
+      - name: Start backend & frontend and run Playwright E2E tests
+        run: |
+          node server.js &
+          npm --prefix client run dev &
+          npx wait-on http://localhost:3000 http://localhost:5000 || sleep 8
+          npm run test:e2e
+
+      - name: Upload Playwright report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-report
+          path: playwright-report/
